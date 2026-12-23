@@ -141,7 +141,7 @@ async function poll() {
 // ---------- Códigos de falla ----------
 async function readDtcs() {
   const read = async mode => o.parseDtcs(await elm.send(o.hex2(mode)), mode, isCan);
-  const groups = [['Confirmados', await read(3)], ['Pendientes', await read(7)], ['Permanentes', await read(0x0A)]];
+  const groups = lastDtcs = [['Confirmados', await read(3)], ['Pendientes', await read(7)], ['Permanentes', await read(0x0A)]];
   const st = o.responses(await elm.send('0101'), 1, 0x01)[0];
   if (st) values[0x01] = o.parseMonitorStatus(st);
   const mon = values[0x01];
@@ -193,14 +193,19 @@ function setConnected(on) {
   for (const id of ['btnDisconnect', 'btnDtc', 'btnClear', 'btnLog', 'btnReset']) $(id).disabled = !on;
 }
 
-function toggleLog() {
+let lastDtcs = [];
+async function toggleLog() {
   if (!log) { log = []; $('btnLog').textContent = 'Detener y descargar CSV'; return; }
   const cols = [...new Set(log.flatMap(Object.keys))];
   const head = cols.map(c => c === 't' ? 'hora' : (o.PIDS[c]?.[0] ?? c) + (o.PIDS[c]?.[1] ? ` (${o.PIDS[c][1]})` : ''));
   const csv = [head, ...log.map(r => cols.map(c => r[c] ?? ''))].map(r => r.map(x => `"${x}"`).join(',')).join('\n');
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: `forester_${new Date().toISOString().slice(0, 16).replace(':', '')}.csv` });
-  a.click();
+  const notes = [...lastDtcs.map(([g, c]) => `# DTC ${g}: ${c.join(' ') || 'ninguno'}`),
+    ...o.analyze(values, trip).map(f => `# Hallazgo ${f.level}: ${f.title} - ${f.detail}`)];
+  const file = new File([[...notes, csv].join('\n')], `forester_${new Date().toISOString().slice(0, 16).replace(':', '')}.csv`, { type: 'text/csv' });
   log = null; $('btnLog').textContent = 'Grabar registro';
+  // iPhone/Bluefy: la hoja de compartir (AirDrop, Archivos, WhatsApp) es más fiable que una descarga
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name }).click();
 }
 
 $('btnSerial').onclick = () => connect('serial');
