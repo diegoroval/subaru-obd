@@ -1,4 +1,4 @@
-import * as o from './obd.js?v=5';
+import * as o from './obd.js?v=6';
 
 const $ = id => document.getElementById(id);
 let elm = null, isCan = false, supported = [], values = {}, trip = o.newTrip(), running = false, log = null;
@@ -154,7 +154,7 @@ async function readDtcs() {
   const groups = lastDtcs = [['Confirmados', await read(3)], ['Pendientes', await read(7)], ['Permanentes', await read(0x0A)]];
   if (isCan) await elm.send('ATSH7E0');
   const st = o.responses(await elm.send('0101'), 1, 0x01)[0];
-  const cat = isCan ? o.parseMode06(await elm.send('0621'), 0x21) : [];
+  const cat = lastCat = isCan ? o.parseMode06(await elm.send('0621'), 0x21) : [];
   if (st) values[0x01] = o.parseMonitorStatus(st);
   const mon = values[0x01];
   $('mil').textContent = mon ? (mon.mil ? `Luz Check Engine ENCENDIDA · ${mon.count} código(s)` : 'Luz Check Engine apagada') : '';
@@ -208,13 +208,14 @@ function setConnected(on) {
   for (const id of ['btnDisconnect', 'btnDtc', 'btnClear', 'btnLog', 'btnReset']) $(id).disabled = !on;
 }
 
-let lastDtcs = [];
+let lastDtcs = [], lastCat = [];
 async function toggleLog() {
   if (!log) { log = []; $('btnLog').textContent = 'Detener y descargar CSV'; return; }
   const cols = [...new Set(log.flatMap(Object.keys))];
   const head = cols.map(c => c === 't' ? 'hora' : (o.PIDS[c]?.[0] ?? c) + (o.PIDS[c]?.[1] ? ` (${o.PIDS[c][1]})` : ''));
   const csv = [head, ...log.map(r => cols.map(c => c === '3' ? (o.FUEL_STATUS[r[c]] ?? r[c] ?? '') : r[c] ?? ''))].map(r => r.map(x => `"${x}"`).join(',')).join('\n');
   const notes = [...lastDtcs.map(([g, c]) => `# DTC ${g}: ${c.join(' ') || 'ninguno'}`),
+    ...lastCat.map(c => `# Catalizador modo 06 prueba ${o.hex2(c.tid)}: valor ${c.value} límite ${c.min}-${c.max} ${c.pass ? 'pasa' : 'FALLA'}`),
     ...o.analyze(values, trip).map(f => `# Hallazgo ${f.level}: ${f.title} - ${f.detail}`)];
   const file = new File([[...notes, csv].join('\n')], `forester_${new Date().toISOString().slice(0, 16).replace(':', '')}.csv`, { type: 'text/csv' });
   log = null; $('btnLog').textContent = 'Grabar registro';
