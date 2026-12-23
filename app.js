@@ -18,21 +18,27 @@ async function serialTransport() {
   };
 }
 
+let step = '';
+const errText = e => e?.message || e?.name || (typeof e === 'string' ? e : JSON.stringify(e)) || 'desconocido';
 async function bleTransport() {
   const services = [0xfff0, 0xffe0, 0x18f0, 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+  step = 'elegir dispositivo';
   const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: services });
+  step = `conectar a ${dev.name || 'adaptador'}`;
   const gatt = await dev.gatt.connect();
+  step = 'buscar canal de datos';
   let rx, tx;
   // Bluefy (iPhone) es más fiable pidiendo cada servicio conocido que listándolos todos.
   for (const uuid of services) {
     const s = await gatt.getPrimaryService(uuid).catch(() => null);
     if (!s) continue;
-    for (const c of await s.getCharacteristics()) {
+    for (const c of await s.getCharacteristics().catch(() => [])) {
       if (!rx && (c.properties.notify || c.properties.indicate)) rx = c;
       if (!tx && (c.properties.write || c.properties.writeWithoutResponse)) tx = c;
     }
   }
   if (!rx || !tx) throw new Error('El adaptador BLE no expone un canal de datos conocido');
+  step = 'activar notificaciones';
   const enc = new TextEncoder(), dec = new TextDecoder();
   let cb;
   await rx.startNotifications();
@@ -81,7 +87,9 @@ async function connect(kind) {
     status('Conectando…');
     const t = kind === 'serial' ? await serialTransport() : kind === 'ble' ? await bleTransport() : mockTransport();
     elm = new Elm(t); elm.transport = t;
+    step = 'inicializar ELM327';
     for (const c of ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0']) await elm.send(c, 5000);
+    step = 'hablar con el auto';
     status('Buscando protocolo del auto (puede tardar ~10 s)…');
     await elm.send('0100', 15000);
     isCan = parseInt((await elm.send('ATDPN')).replace(/[^0-9A-F]/gi, '').slice(-1), 16) >= 6;
@@ -100,7 +108,7 @@ async function connect(kind) {
     trip = o.newTrip();
     poll();
   } catch (e) {
-    status('Error: ' + e.message);
+    status(`Error al ${step || 'conectar'}: ${errText(e)}`);
     setConnected(false);
   }
 }
