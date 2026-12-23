@@ -1,4 +1,4 @@
-import * as o from './obd.js';
+import * as o from './obd.js?v=5';
 
 const $ = id => document.getElementById(id);
 let elm = null, isCan = false, supported = [], values = {}, trip = o.newTrip(), running = false, log = null;
@@ -93,6 +93,7 @@ async function connect(kind) {
     status('Buscando protocolo del auto (puede tardar ~10 s)…');
     await elm.send('0100', 15000);
     isCan = parseInt((await elm.send('ATDPN')).replace(/[^0-9A-F]/gi, '').slice(-1), 16) >= 6;
+    if (isCan) await elm.send('ATSH7E0'); // solo la ECU del motor: evita que la transmisión responda otros valores
     supported = [];
     for (let base = 0; base <= 0xE0; base += 0x20) {
       const masks = o.responses(await elm.send('01' + o.hex2(base)), 1, base);
@@ -148,9 +149,12 @@ async function poll() {
 
 // ---------- Códigos de falla ----------
 async function readDtcs() {
+  if (isCan) await elm.send('ATSH7DF'); // códigos: preguntar a todas las ECUs
   const read = async mode => o.parseDtcs(await elm.send(o.hex2(mode)), mode, isCan);
   const groups = lastDtcs = [['Confirmados', await read(3)], ['Pendientes', await read(7)], ['Permanentes', await read(0x0A)]];
+  if (isCan) await elm.send('ATSH7E0');
   const st = o.responses(await elm.send('0101'), 1, 0x01)[0];
+  const cat = isCan ? o.parseMode06(await elm.send('0621'), 0x21) : [];
   if (st) values[0x01] = o.parseMonitorStatus(st);
   const mon = values[0x01];
   $('mil').textContent = mon ? (mon.mil ? `Luz Check Engine ENCENDIDA · ${mon.count} código(s)` : 'Luz Check Engine apagada') : '';
@@ -161,6 +165,9 @@ async function readDtcs() {
       return `<li><b>${c}</b> ${desc}${fuel ? ' <span class="tag">afecta consumo</span>' : ''}</li>`;
     }).join('') + '</ul>'
     : '<p class="muted">Ninguno</p>')).join('');
+  $('cat').innerHTML = !isCan ? '' : cat.length
+    ? '<h3>Prueba del catalizador (Modo 06)</h3><ul>' + cat.map(c => `<li class="${c.pass ? 'ok' : 'bad'}">Prueba ${o.hex2(c.tid)}: valor ${c.value}, límite ${c.min}–${c.max} · ${c.pass ? 'pasa' : 'FALLA'}${c.max ? ` (${Math.round(c.value / c.max * 100)}% del máximo)` : ''}</li>`).join('') + '</ul>'
+    : '<p class="muted">La ECU aún no tiene resultado de la prueba del catalizador.</p>';
   $('monitors').innerHTML = mon ? mon.monitors.map(m => `<li class="${m.complete ? 'ok' : 'warn'}">${m.name}: ${m.complete ? 'listo' : 'incompleto'}</li>`).join('') : '';
 }
 
@@ -206,7 +213,7 @@ async function toggleLog() {
   if (!log) { log = []; $('btnLog').textContent = 'Detener y descargar CSV'; return; }
   const cols = [...new Set(log.flatMap(Object.keys))];
   const head = cols.map(c => c === 't' ? 'hora' : (o.PIDS[c]?.[0] ?? c) + (o.PIDS[c]?.[1] ? ` (${o.PIDS[c][1]})` : ''));
-  const csv = [head, ...log.map(r => cols.map(c => r[c] ?? ''))].map(r => r.map(x => `"${x}"`).join(',')).join('\n');
+  const csv = [head, ...log.map(r => cols.map(c => c === '3' ? (o.FUEL_STATUS[r[c]] ?? r[c] ?? '') : r[c] ?? ''))].map(r => r.map(x => `"${x}"`).join(',')).join('\n');
   const notes = [...lastDtcs.map(([g, c]) => `# DTC ${g}: ${c.join(' ') || 'ninguno'}`),
     ...o.analyze(values, trip).map(f => `# Hallazgo ${f.level}: ${f.title} - ${f.detail}`)];
   const file = new File([[...notes, csv].join('\n')], `forester_${new Date().toISOString().slice(0, 16).replace(':', '')}.csv`, { type: 'text/csv' });

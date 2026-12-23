@@ -8,6 +8,7 @@ const lambda = b => AB(b) * 2 / 65536;
 
 // pid: [nombre, unidad, decodificador]
 export const PIDS = {
+  0x03: ['Estado sistema de combustible', '', b => b[0]],
   0x04: ['Carga calculada del motor', '%', pct],
   0x05: ['Temp. refrigerante', '°C', b => b[0] - 40],
   0x06: ['Ajuste combustible corto plazo (STFT)', '%', trim],
@@ -67,6 +68,21 @@ export function messages(raw) {
   const frames = lines.filter(l => /^[0-9A-F]:/.test(l));
   const hexMsgs = frames.length ? [frames.map(l => l.slice(2)).join('')] : lines.filter(l => /^[0-9A-F]+$/.test(l));
   return hexMsgs.map(h => h.match(/../g).map(x => parseInt(x, 16)));
+}
+
+// Modo 06 en CAN: resultados de las pruebas internas de la ECU para un monitor (MID).
+// Cada prueba son 9 bytes: MID, TID, UASID, valor, mínimo, máximo (2 bytes c/u). Valores en bruto (sin escalar por UASID).
+export function parseMode06(raw, mid) {
+  const out = [];
+  for (const b of messages(raw)) {
+    if (b[0] !== 0x46) continue;
+    for (let i = 1; i + 9 <= b.length; i += 9) {
+      if (b[i] !== mid) continue;
+      const [value, min, max] = [AB(b.slice(i + 3)), AB(b.slice(i + 5)), AB(b.slice(i + 7))];
+      out.push({ tid: b[i + 1], value, min, max, pass: value >= min && value <= max });
+    }
+  }
+  return out;
 }
 
 // Datos de un modo/PID (de todas las ECUs que respondieron).
@@ -271,6 +287,7 @@ export function createMockCar() {
     if (cmd === '07') return ok('47010420');
     if (cmd === '0A') return ok('4A00');
     if (cmd === '04') return ok('44');
+    if (cmd === '0621') return ok('4621' + '9110' + '0130' + '0000' + '00FF'); // catalizador: 0x130 > máx 0xFF → falla
     const pid = parseInt(cmd.slice(2), 16);
     if (!cmd.startsWith('01') || isNaN(pid)) return ok('NO DATA');
     t += 0.25;

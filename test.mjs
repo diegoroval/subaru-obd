@@ -50,3 +50,11 @@ assert.match(titles, /Mezcla rica/);
 const s = o.tripSummary(trip);
 assert.ok(s.l100 > 4 && s.l100 < 20, `l100 ${s.l100}`);
 console.log('OK', { km: trip.km.toFixed(2), l100: s.l100.toFixed(1), kmGal: s.kmGal.toFixed(0) }, '\n', titles);
+
+// Modo 06: catalizador (MID 0x21), CAN multi-frame con dos pruebas
+{
+  const r = o.parseMode06('012\r0:462191100130\r1:000000FF219211\r2:00500000006400\r\r>', 0x21);
+  assert.deepEqual(r.map(x => [x.tid, x.value, x.min, x.max, x.pass]), [[0x91, 0x130, 0, 0xFF, false], [0x92, 0x50, 0, 0x64, true]]);
+  assert.deepEqual(o.parseMode06('NO DATA\r\r>', 0x21), []);
+  console.log('OK modo 06');
+}
